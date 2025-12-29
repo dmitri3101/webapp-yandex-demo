@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/types.ts","./src/components/ControlsPanel.tsx","./src/components/ErrorBoundary.tsx","./src/components/MapView.tsx","./src/components/StatsPanel.tsx","./src/components/VehicleList.tsx","./src/hooks/useVehicleStream.ts","./src/store/useUIStore.ts","./src/store/useVehiclesStore.ts","./src/workers/dataWorker.ts"],"version":"5.9.3"}

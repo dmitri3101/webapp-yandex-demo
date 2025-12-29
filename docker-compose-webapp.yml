@@ -1,0 +1,146 @@
+version: "3.8"
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.4.0
+    container_name: webapp_zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_INIT_LIMIT: 10
+      ZOOKEEPER_SYNC_LIMIT: 5
+    ports:
+      - "2181:2181"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "echo stat | nc localhost 2181 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - webapp_network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.4.0
+    container_name: webapp_kafka
+    depends_on:
+      zookeeper:
+        condition: service_started
+    ports:
+      - "9092:9092"  # Для внешних подключений 
+      - "9093:9093"  # Для внутренних подключений 
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://ru.tuna.am:34890,PLAINTEXT_INTERNAL://kafka:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_INTERNAL://0.0.0.0:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+      KAFKA_NUM_PARTITIONS: 10
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 1
+      KAFKA_LOG_RETENTION_HOURS: 1
+      KAFKA_LOG_SEGMENT_BYTES: 1073741824
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 300000
+      KAFKA_MESSAGE_MAX_BYTES: 1048576
+      KAFKA_REPLICA_FETCH_MAX_BYTES: 1048576
+      KAFKA_GROUP_MAX_SESSION_TIMEOUT_MS: 300000
+      KAFKA_GROUP_MIN_SESSION_TIMEOUT_MS: 6000
+      KAFKA_ZOOKEEPER_SESSION_TIMEOUT_MS: 18000
+      KAFKA_ZOOKEEPER_CONNECTION_TIMEOUT_MS: 18000
+      KAFKA_ZOOKEEPER_SYNC_TIME_MS: 2000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 || exit 1"]
+      interval: 20s
+      timeout: 15s
+      retries: 15
+      start_period: 180s
+    networks:
+      - webapp_network
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: webapp_kafka_ui
+    depends_on:
+      - kafka
+    ports:
+      - "8090:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9093
+      KAFKA_CLUSTERS_0_ZOOKEEPER: zookeeper:2181
+    restart: unless-stopped
+    networks:
+      - webapp_network
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: webapp_postgres
+    environment:
+      POSTGRES_DB: v2x_db
+      POSTGRES_USER: v2x
+      POSTGRES_PASSWORD: v2x123
+    ports:
+      - "5432:5432"
+    volumes:
+      - webapp_postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U v2x -d v2x_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - webapp_network
+
+  webapp_redis:
+    image: redis:7-alpine
+    container_name: webapp_redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - webapp_redis_data:/data
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 1gb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - webapp_network
+
+  web_app:
+    build:
+      context: web_app
+      dockerfile: Dockerfile
+    container_name: web_app
+    ports:
+      - "5000:5000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://v2x:v2x123@postgres:5432/v2x_db
+      - REDIS_URL=redis://webapp_redis:6379
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9093
+    depends_on:
+      postgres:
+        condition: service_healthy
+      webapp_redis:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    restart: unless-stopped
+    command: ["python", "app_optimized.py"]
+    networks:
+      - webapp_network
+
+volumes:
+  webapp_postgres_data:
+  webapp_redis_data:
+
+networks:
+  webapp_network:
+    driver: bridge
+    name: webapp_network
